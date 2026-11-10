@@ -1,0 +1,9 @@
+<resources>
+    <!-- web-rust's surface and surface-dark theme tokens, the page's background. -->
+    <color name="surface">#fdfbf7</color>
+    <color name="surface_dark">#141211</color>
+    <!-- The favicon's colours, light and dark. -->
+    <color name="icon_body">#d6d5d0</color>
+    <color name="icon_chalk">#f4f3ef</color>
+    <color name="icon_edge">#a9a8a3</color>
+</resources>

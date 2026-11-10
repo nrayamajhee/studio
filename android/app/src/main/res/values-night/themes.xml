@@ -1,0 +1,6 @@
+<resources>
+    <!-- A dark parent sets isLightTheme false, which WebView reads for prefers-color-scheme. -->
+    <style name="Theme.Studio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/surface_dark</item>
+    </style>
+</resources>
