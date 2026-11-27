@@ -31,6 +31,22 @@ const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <path d="M8 18v5M12 18v5M18 18v5M22 18v5" stroke="#1d1d1f" stroke-width="2"/>
 </svg>`;
 
+// Google Analytics, left out on localhost so dev servers and screenshot runs
+// aren't counted. Route changes are counted by GA4's history-change page
+// views, so this needs no hook in the router.
+const ANALYTICS = `
+if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = function () { dataLayer.push(arguments); };
+  gtag("js", new Date());
+  gtag("config", "G-681CRCWZ6Q");
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = "https://www.googletagmanager.com/gtag/js?id=G-681CRCWZ6Q";
+  document.head.appendChild(s);
+}
+`;
+
 export const links: Route.LinksFunction = () => [
   {
     rel: "icon",
@@ -75,6 +91,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             `,
           }}
         />
+        <script dangerouslySetInnerHTML={{ __html: ANALYTICS }} />
       </head>
       <body>
         {children}

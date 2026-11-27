@@ -9,6 +9,12 @@ plugins {
 // bundles, and skips building one.
 val studioUrl = providers.gradleProperty("studioUrl")
 
+// The release workflow (.github/workflows/android-release.yml) sets the
+// version and hands over the Play upload key. Without them a build is 1 (1.0)
+// and its release unsigned.
+fun env(name: String) = providers.environmentVariable(name)
+val keystore = env("ANDROID_KEYSTORE_FILE")
+
 android {
   namespace = "com.nrayamajhee.studio"
   compileSdk = 36
@@ -17,9 +23,26 @@ android {
     applicationId = "com.nrayamajhee.studio"
     minSdk = 29
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = env("APP_VERSION_CODE").orNull?.toInt() ?: 1
+    versionName = env("APP_VERSION_NAME").orNull ?: "1.0"
     buildConfigField("String", "STUDIO_URL", "\"${studioUrl.getOrElse("")}\"")
+  }
+
+  signingConfigs {
+    if (keystore.isPresent) {
+      create("upload") {
+        storeFile = file(keystore.get())
+        storePassword = env("ANDROID_KEYSTORE_PASSWORD").get()
+        keyAlias = env("ANDROID_KEY_ALIAS").get()
+        keyPassword = env("ANDROID_KEY_PASSWORD").get()
+      }
+    }
+  }
+
+  buildTypes {
+    release {
+      signingConfig = signingConfigs.findByName("upload")
+    }
   }
 
   compileOptions {

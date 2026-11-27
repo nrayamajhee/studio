@@ -6,3 +6,7 @@
 /.idea
 *.iml
 /captures
+
+# Signing keys, never checked in.
+*.keystore
+*.jks

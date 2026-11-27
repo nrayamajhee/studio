@@ -1,0 +1,120 @@
+name: Android release
+
+# Run by hand from the Actions tab. Builds the Android app as an AAB signed
+# with the Play upload key and keeps it on the run's page to download. With a
+# track picked, it also uploads it there on Google Play. See android/README.md
+# for the secrets it needs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version name (blank for the UTC time, as 2026.11.27.1405)
+        type: string
+        required: false
+      track:
+        description: Upload to this Google Play track (none only builds the AAB)
+        type: choice
+        default: none
+        options:
+          - none
+          - internal
+          - alpha
+          - beta
+
+permissions:
+  contents: read
+
+env:
+  TRUNK_VERSION: 0.22.1
+
+jobs:
+  build:
+    name: Build the AAB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Before the long build, so a missing secret fails in seconds.
+      - name: Decode the upload key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          TRACK: ${{ inputs.track }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEY_STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Set the KEYSTORE_BASE64, KEY_STORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD secrets (android/README.md)."
+            exit 1
+          fi
+          if [ "$TRACK" != none ] && [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Uploading to Google Play needs the PLAY_SERVICE_ACCOUNT_JSON secret (android/README.md)."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/upload.keystore"
+          sha256=$(keytool -list -v -keystore "$RUNNER_TEMP/upload.keystore" -alias "$KEY_ALIAS" -storepass "$KEY_STORE_PASSWORD" | sed -n 's/.*SHA256: //p')
+          echo "Upload key SHA-256: \`$sha256\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Play takes a version code once and only above the last, so each run
+      # gets its run number.
+      - name: Pick the version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          name=${VERSION:-$(date -u +%Y.%m.%d.%H%M)}
+          echo "APP_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "Studio $name, version code $GITHUB_RUN_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      # What Gradle's Trunk build needs to build web-rust into the app.
+      - name: Set up Rust and Trunk
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "${CARGO_HOME:-$HOME/.cargo}/bin" trunk
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Trunk's downloads: wasm-bindgen, wasm-opt and Tailwind.
+          cache-directories: ~/.cache/trunk
+
+      - name: Build the signed AAB
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/upload.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:lintRelease :app:bundleRelease --no-daemon --stacktrace
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/studio-$APP_VERSION_NAME.aab"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/out/studio-${{ steps.version.outputs.name }}.aab
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload to Google Play
+        if: inputs.track != 'none'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.nrayamajhee.studio
+          releaseFiles: ${{ runner.temp }}/out/studio-${{ steps.version.outputs.name }}.aab
+          releaseName: ${{ steps.version.outputs.name }} (${{ github.run_number }})
+          track: ${{ inputs.track }}
+          status: completed

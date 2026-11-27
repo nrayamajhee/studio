@@ -37,6 +37,29 @@ cd android && ./gradlew installDebug -PstudioUrl=http://localhost:8080
 
 With `studioUrl` set, Gradle skips the Trunk build and the app opens that URL. `localhost` counts as a secure origin, so the worklet still runs. Plain HTTP is allowed only to `localhost` and `127.0.0.1` (`res/xml/network_security_config.xml`). Debug builds can be inspected from Chrome at `chrome://inspect`.
 
+## Release
+
+The **Android release** workflow (`.github/workflows/android-release.yml`) runs by hand: Actions → Android release → Run workflow. It builds the release AAB, signed with the Play upload key, and puts it on the run's page as `studio-<version>.aab`. The version name is the one typed in, or the UTC time (`2026.11.27.1405`). The version code is the run's number, since Play takes each code once and only above the last. Pick a track and the workflow uploads the AAB to Google Play as well: `internal` (internal testing), `alpha` (closed testing) or `beta` (open testing). Production isn't offered. Promote a tested release to it in Play Console.
+
+### Upload key
+
+Play App Signing keeps the key that signs what users install. Builds are signed with an upload key, which Play checks they come from. Make it once, and keep it and its password somewhere safe:
+
+```bash
+keytool -genkeypair -v -keystore upload.keystore -alias upload -keyalg RSA -keysize 2048 -validity 10000
+base64 -i upload.keystore | gh secret set KEYSTORE_BASE64
+gh secret set KEY_STORE_PASSWORD
+gh secret set KEY_ALIAS --body upload
+gh secret set KEY_PASSWORD   # the same password: keytool's keystores use the store's for the key
+```
+
+Keystores (`*.keystore`, `*.jks`) are git-ignored. Each run's summary shows the key's SHA-256, to check against the upload key certificate in Play Console (Test and release → App integrity).
+
+### Uploading to Google Play
+
+- **The first upload is by hand.** Play knows the app only once an AAB is uploaded in Play Console, and its API can't roll out a release while the app is a draft. Create the app, run the workflow with `none`, upload its AAB to internal testing and roll it out.
+- **A service account** uploads the rest. In Google Cloud, enable the Google Play Android Developer API, then make a service account and a JSON key for it. In Play Console → Users and permissions, invite its email with permission to release Studio to testing tracks. Then `cat key.json | gh secret set PLAY_SERVICE_ACCOUNT_JSON`.
+
 ## Layout
 
 - `app/build.gradle.kts`: the app, and `TrunkBuild`, the task that builds web-rust into each variant's assets.
