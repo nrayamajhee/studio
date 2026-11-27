@@ -11,3 +11,7 @@ node_modules/
 
 *storybook.log
 storybook-static
+
+# Signing keys, never checked in.
+*.keystore
+*.jks

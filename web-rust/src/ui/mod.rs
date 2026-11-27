@@ -55,6 +55,8 @@ pub fn page() -> Element {
 /// --screen-aspect plus 517px of bezels, pad rows, insets and key well, less
 /// the 21px the screen reaches up into the bezel), scaled to fit its stage
 /// by CSS alone: tan(atan2(a, b)) divides two lengths into a plain number.
+/// The stage's size reaches it through --stage-width and --stage-height,
+/// registered as lengths (tailwind.css), which older Chromes need.
 /// The screen sits over the middle eight pad columns, a grille either side
 /// of it and the knob pairs out past them, lined up with the pads' edges.
 fn synth() -> Element {
@@ -64,7 +66,7 @@ fn synth() -> Element {
   let (busy_aria, busy_inert) = (busy.clone(), busy);
   html! {
     div class="grid size-full place-items-center px-[clamp(calc(var(--spacing-bezel)_/_2),4.5vw,calc(2_*_var(--spacing-bezel)))] [--screen-aspect:2.39] [container-type:size]" {
-      div class="relative h-[calc(var(--device-height)_*_var(--scale))] w-[calc(1001px_*_var(--scale))] [--device-height:calc(621px_/_var(--screen-aspect)_+_517px)] [--scale:min(1,tan(atan2(100cqw,1001px)),tan(atan2(100cqh,var(--device-height))))]" {
+      div class="relative h-[calc(var(--device-height)_*_var(--scale))] w-[calc(1001px_*_var(--scale))] [--device-height:calc(621px_/_var(--screen-aspect)_+_517px)] [--stage-width:100cqw] [--stage-height:100cqh] [--scale:min(1,tan(atan2(var(--stage-width),1001px)),tan(atan2(var(--stage-height),var(--device-height))))]" {
         div
         role="group"
         aria-label="Synthesizer"

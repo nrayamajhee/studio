@@ -9,6 +9,8 @@ import { deviceEngine } from "../deviceEngine";
 // --screen-aspect plus 517px of bezels, pad rows, insets and key well, less
 // the 21px the screen reaches up into the bezel) scaled to fit: tan(atan2(a,
 // b)) divides two lengths into a plain number, so it needs no JavaScript.
+// The stage's size reaches it through --stage-width and --stage-height,
+// registered as lengths (app.css), which older Chromes need.
 // The case is a flex column, clipping the key well that runs out through the
 // bottom bezel to its rounded corners.
 const device = tv({
@@ -16,7 +18,7 @@ const device = tv({
     stage:
       "grid size-full place-items-center px-[clamp(calc(var(--spacing-bezel)_/_2),4.5vw,calc(2_*_var(--spacing-bezel)))] [--screen-aspect:2.39] [container-type:size]",
     frame:
-      "relative h-[calc(var(--device-height)_*_var(--scale))] w-[calc(1001px_*_var(--scale))] [--device-height:calc(621px_/_var(--screen-aspect)_+_517px)] [--scale:min(1,tan(atan2(100cqw,1001px)),tan(atan2(100cqh,var(--device-height))))]",
+      "relative h-[calc(var(--device-height)_*_var(--scale))] w-[calc(1001px_*_var(--scale))] [--device-height:calc(621px_/_var(--screen-aspect)_+_517px)] [--stage-width:100cqw] [--stage-height:100cqh] [--scale:min(1,tan(atan2(var(--stage-width),1001px)),tan(atan2(var(--stage-height),var(--device-height))))]",
     body: "absolute top-0 left-0 flex h-(--device-height) w-[1001px] origin-top-left scale-(--scale) flex-col gap-inset overflow-clip rounded-[88px] bg-device p-bezel shadow-device select-none [corner-shape:squircle]",
   },
 });

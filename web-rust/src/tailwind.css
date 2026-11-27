@@ -233,6 +233,21 @@
   initial-value: 0;
 }
 
+/* The Device's stage in px, for its scale's atan2(): older Chromes, as
+   Android's WebView 133, read a relative unit inside it as 1px, so 100cqw
+   passes through these to reach it as the stage's width. */
+@property --stage-width {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+@property --stage-height {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 :root {
   --theme-mix: calc(var(--theme-dark) * 100%);
 
