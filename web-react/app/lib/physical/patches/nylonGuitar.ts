@@ -61,5 +61,6 @@ export const nylonGuitar: StringPatch = {
     cutoff: 8000,
     send: 0.22,
     strum: 0,
+    glide: 0.06,
   }),
 };

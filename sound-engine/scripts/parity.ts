@@ -101,6 +101,7 @@ for (const patch of PATCHES) {
   // Glide mode Chords: the same notes, and a chord let go and struck at the
   // same moment carried on to the next.
   const glideMode = patch.params.find((p) => p.id.endsWith(".glideMode"));
+  const modes = glideMode?.options ?? [];
   if (glideMode)
     cases.push({
       name: `${patch.id}-chords`,
@@ -110,7 +111,21 @@ for (const patch of PATCHES) {
         ...[n, n + 4, n + 7].map((m) => note(false, m, 2.2)),
         ...[n + 2, n + 5, n + 9].map((m) => note(true, m, 2.2)),
       ],
-      overrides: { [patch.id]: { [glideMode.id]: 1 } },
+      overrides: { [patch.id]: { [glideMode.id]: modes.indexOf("Chords") } },
+    });
+  // Where Legato isn't already the default: the same notes, played legato.
+  if (glideMode && modes.indexOf("Legato") > 0)
+    cases.push({
+      name: `${patch.id}-legato`,
+      events,
+      overrides: { [patch.id]: { [glideMode.id]: modes.indexOf("Legato") } },
+    });
+  // The piano's legato pedal: the same notes, each ringing into the next.
+  if (has("envelope.pedal"))
+    cases.push({
+      name: `${patch.id}-pedal`,
+      events: [...events, note(true, n + 12, 2.1)],
+      overrides: { [patch.id]: { "envelope.pedal": 1 } },
     });
 }
 

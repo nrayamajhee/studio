@@ -65,6 +65,12 @@ pub struct StringLoop {
   contact_norm: f64,
   gap: f64,
   bridge: f64,
+  /// Whether it's sliding: the delay read at a fractional length, `read`,
+  /// gliding to `read_target` by `slide` of the way a sample.
+  sliding: bool,
+  read: f64,
+  read_target: f64,
+  slide: f64,
   /// Nominal loop length in samples, for pickup and pluck-position combs.
   pub period: f64,
 }
@@ -95,6 +101,10 @@ impl StringLoop {
       contact_norm: 1.,
       gap: 0.,
       bridge: 0.,
+      sliding: false,
+      read: 2.,
+      read_target: 2.,
+      slide: 1.,
       period: 100.,
     }
   }
@@ -135,6 +145,30 @@ impl StringLoop {
     self.g = g;
     self.g_target = g;
     self.g_coef = 1.;
+    self.sliding = false;
+  }
+
+  /// Slides the ringing string to f0, `glide` of the way a sample, as a
+  /// slide or a finger moving along it does: the filters and what rings
+  /// stay, and the delay, read at a fractional length from here on, glides
+  /// to what the new note needs. Starts at the length the loop has, so
+  /// nothing jumps.
+  pub fn slide_to(&mut self, f0: f64, glide: f64) {
+    let fs = self.fs;
+    let w0 = (TWO_PI * f0) / fs;
+    let filters = one_pole_phase_delay(self.p, w0)
+      + if self.jawari { 1. } else { 0. }
+      + self.stages as f64 * allpass1_phase_delay(self.ap_a, w0)
+      + allpass1_phase_delay(self.t_a, w0);
+    if !self.sliding {
+      self.sliding = true;
+      self.read = self.n_int as f64;
+    }
+    self.read_target = (fs / f0 - filters).max(2.);
+    self.slide = glide;
+    self.f0 = f0;
+    self.w0 = w0;
+    self.period = fs / f0;
   }
 
   /// The first `count` partials of the tuned loop: each where the round
@@ -185,7 +219,12 @@ impl StringLoop {
   /// the delay; returns what goes in.
   #[inline]
   pub fn tick(&mut self, excitation: f64) -> f64 {
-    let mut y = self.delay.read_int(self.n_int);
+    let mut y = if self.sliding {
+      self.read += (self.read_target - self.read) * self.slide;
+      self.delay.read_lagrange3(self.read)
+    } else {
+      self.delay.read_int(self.n_int)
+    };
     let a = self.ap_a;
     for s in 0..self.stages {
       let out = a * y + self.ap_x1[s] - a * self.ap_y1[s];

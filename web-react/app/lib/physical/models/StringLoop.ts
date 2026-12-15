@@ -58,6 +58,11 @@ export class StringLoop {
   private contactNorm = 1;
   private gap = 0;
   private bridge = 0;
+  // A slide: the delay read at a fractional length gliding to `readTarget`.
+  private sliding = false;
+  private read = 2;
+  private readTarget = 2;
+  private slide = 1;
   // Nominal loop length in samples, for pickup and pluck-position combs.
   period = 100;
 
@@ -111,6 +116,30 @@ export class StringLoop {
     this.g = g;
     this.gTarget = g;
     this.gCoef = 1;
+    this.sliding = false;
+  }
+
+  // Slides the ringing string to f0, `glide` of the way a sample, as a slide
+  // or a finger moving along it does: the filters and what rings stay, and the
+  // delay, read at a fractional length from here on, glides to what the new
+  // note needs. Starts at the length the loop has, so nothing jumps.
+  slideTo(f0: number, glide: number) {
+    const fs = this.fs;
+    const w0 = (TWO_PI * f0) / fs;
+    const filters =
+      onePolePhaseDelay(this.p, w0) +
+      (this.jawari ? 1 : 0) +
+      this.stages * allpass1PhaseDelay(this.apA, w0) +
+      allpass1PhaseDelay(this.tA, w0);
+    if (!this.sliding) {
+      this.sliding = true;
+      this.read = this.nInt;
+    }
+    this.readTarget = Math.max(2, fs / f0 - filters);
+    this.slide = glide;
+    this.f0 = f0;
+    this.w0 = w0;
+    this.period = fs / f0;
   }
 
   // Ramps the loop gain toward the value for a new T60 over `ramp` seconds
@@ -121,7 +150,13 @@ export class StringLoop {
   }
 
   tick(excitation: number) {
-    let y = this.delay.readInt(this.nInt);
+    let y: number;
+    if (this.sliding) {
+      this.read += (this.readTarget - this.read) * this.slide;
+      y = this.delay.readLagrange3(this.read);
+    } else {
+      y = this.delay.readInt(this.nInt);
+    }
     const a = this.apA;
     for (let s = 0; s < this.stages; s++) {
       const out = a * y + this.apX1[s] - a * this.apY1[s];

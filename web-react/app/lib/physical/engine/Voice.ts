@@ -169,14 +169,44 @@ export function legatoNote(
   return latest && clock - latest.age >= CHORD_SECONDS * fs ? latest.note : -1;
 }
 
+// Whether a chord glide can carry the voice on: struck before this chord,
+// and still held or let go in the last CARRY_SECONDS.
+export function carryable(voice: Voice, clock: number, fs: number) {
+  if (clock - voice.struck < CHORD_SECONDS * fs) return false;
+  return (
+    voice.state === ACTIVE ||
+    (voice.state === RELEASED && clock - voice.releasedAt <= CARRY_SECONDS * fs)
+  );
+}
+
+// The latest voice still held, unless it started with this note as part of a
+// chord: the one a legato note carries on. −1 for none.
+export function legatoSource<V extends Voice>(
+  voices: readonly V[],
+  clock: number,
+  fs: number,
+  usable: (voice: V) => boolean = () => true,
+) {
+  let latest = -1;
+  for (let i = 0; i < voices.length; i++) {
+    const voice = voices[i];
+    if (voice.state !== ACTIVE || !usable(voice)) continue;
+    if (latest < 0 || voice.struck > voices[latest].struck) latest = i;
+  }
+  return latest >= 0 && clock - voices[latest].struck >= CHORD_SECONDS * fs
+    ? latest
+    : -1;
+}
+
 // The voice a chord glide carries on to `note`: the nearest in pitch of those
 // let go in the last CARRY_SECONDS, else of those still held, leaving out any
-// struck with this chord. −1 for none.
-export function chordSource(
-  voices: readonly Voice[],
+// struck with this chord, and any `usable` turns down. −1 for none.
+export function chordSource<V extends Voice>(
+  voices: readonly V[],
   note: number,
   clock: number,
   fs: number,
+  usable: (voice: V) => boolean = () => true,
 ) {
   let released = -1;
   let held = -1;
@@ -188,11 +218,10 @@ export function chordSource(
   };
   for (let i = 0; i < voices.length; i++) {
     const voice = voices[i];
-    if (clock - voice.struck < CHORD_SECONDS * fs) continue;
+    if (!carryable(voice, clock, fs) || !usable(voice)) continue;
     if (voice.state === RELEASED) {
-      if (clock - voice.releasedAt <= CARRY_SECONDS * fs && nearer(i, released))
-        released = i;
-    } else if (voice.state === ACTIVE && nearer(i, held)) {
+      if (nearer(i, released)) released = i;
+    } else if (nearer(i, held)) {
       held = i;
     }
   }

@@ -180,10 +180,46 @@ pub fn legato_note<V: Voice>(voices: &[V], clock: f64, fs: f64) -> i32 {
   }
 }
 
+/// Whether a chord glide can carry the voice on: struck before this chord,
+/// and still held or let go in the last `CARRY_SECONDS`.
+pub fn carryable(voice: &VoiceCore, clock: f64, fs: f64) -> bool {
+  if clock - voice.struck < CHORD_SECONDS * fs {
+    return false;
+  }
+  voice.state == ACTIVE
+    || (voice.state == RELEASED && clock - voice.released_at <= CARRY_SECONDS * fs)
+}
+
+/// The latest voice still held, unless it started with this note as part of
+/// a chord: the one a legato note carries on, among those `usable` takes.
+pub fn legato_source<V: Voice>(
+  voices: &[V],
+  clock: f64,
+  fs: f64,
+  usable: impl Fn(usize, &V) -> bool,
+) -> Option<usize> {
+  let mut latest: Option<usize> = None;
+  for (i, voice) in voices.iter().enumerate() {
+    if voice.core().state != ACTIVE || !usable(i, voice) {
+      continue;
+    }
+    if latest.is_none_or(|l| voice.core().struck > voices[l].core().struck) {
+      latest = Some(i);
+    }
+  }
+  latest.filter(|&l| clock - voices[l].core().struck >= CHORD_SECONDS * fs)
+}
+
 /// The voice a chord glide carries on to `note`: the nearest in pitch of those
 /// let go in the last `CARRY_SECONDS`, else of those still held, leaving out
-/// any struck with this chord.
-pub fn chord_source<V: Voice>(voices: &[V], note: i32, clock: f64, fs: f64) -> Option<usize> {
+/// any struck with this chord, and any `usable` turns down.
+pub fn chord_source<V: Voice>(
+  voices: &[V],
+  note: i32,
+  clock: f64,
+  fs: f64,
+  usable: impl Fn(&V) -> bool,
+) -> Option<usize> {
   let nearer = |i: usize, best: Option<usize>| {
     best.is_none_or(|b| {
       let (a, b) = (voices[i].core().note, voices[b].core().note);
@@ -194,15 +230,14 @@ pub fn chord_source<V: Voice>(voices: &[V], note: i32, clock: f64, fs: f64) -> O
   let mut released: Option<usize> = None;
   let mut held: Option<usize> = None;
   for (i, voice) in voices.iter().enumerate() {
-    let voice = voice.core();
-    if clock - voice.struck < CHORD_SECONDS * fs {
+    if !carryable(voice.core(), clock, fs) || !usable(voice) {
       continue;
     }
-    if voice.state == RELEASED {
-      if clock - voice.released_at <= CARRY_SECONDS * fs && nearer(i, released) {
+    if voice.core().state == RELEASED {
+      if nearer(i, released) {
         released = Some(i);
       }
-    } else if voice.state == ACTIVE && nearer(i, held) {
+    } else if nearer(i, held) {
       held = Some(i);
     }
   }

@@ -61,5 +61,6 @@ export const guitar: StringPatch = {
     cutoff: 14000,
     send: 0.2,
     strum: 0,
+    glide: 0.06,
   }),
 };

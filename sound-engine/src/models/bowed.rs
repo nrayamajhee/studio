@@ -251,7 +251,7 @@ impl BowedModel {
       }
     }
     if self.chords
-      && let Some(source) = chord_source(&self.voices, n, bus.clock, bus.fs)
+      && let Some(source) = chord_source(&self.voices, n, bus.clock, bus.fs, |_| true)
     {
       // The finger slides along the string to the new note.
       let old = self.voices[source].core.note;

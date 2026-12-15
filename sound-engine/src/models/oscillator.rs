@@ -161,7 +161,7 @@ impl OscillatorModel {
       }
     }
     if self.chords
-      && let Some(source) = chord_source(&self.voices, n, bus.clock, bus.fs)
+      && let Some(source) = chord_source(&self.voices, n, bus.clock, bus.fs, |_| true)
     {
       let old = self.voices[source].core.note;
       if old >= 0 && self.by_note[old as usize] == source as i32 {

@@ -282,11 +282,21 @@ const glideParam = (id: string, section: SectionId, value: number, max = 0.3) =>
 // the nearest note of the chord before it, whose voice slides over to it.
 export const GLIDE_MODES = ["Legato", "Chords"] as const;
 
-const glideModeParam = (id: string, section: SectionId) =>
-  param(id, "Glide mode", section, 0, GLIDE_MODES.length - 1, 0, {
-    options: GLIDE_MODES,
+// A plucked string slides only when asked: Off plucks every note afresh.
+export const STRING_GLIDE_MODES = ["Off", ...GLIDE_MODES] as const;
+
+const glideModeParam = (
+  id: string,
+  section: SectionId,
+  options: readonly string[] = GLIDE_MODES,
+) =>
+  param(id, "Glide mode", section, 0, options.length - 1, 0, {
+    options,
     primary: true,
   });
+
+// The piano's legato pedal: a note let go rings on until the next is struck.
+export const PEDAL_MODES = ["Off", "On"] as const;
 
 // The output module: drive (where the model has it), level and reverb send.
 const outputParams = (send: number, drive?: number): ParamSpec[] => [
@@ -331,6 +341,10 @@ export type StringDefaults = {
   jawari?: number;
   // A plucked string's default pluck, which the Pluck param can switch.
   pluck?: "pick" | "finger";
+  // A string that can slide: how long a slide takes by default.
+  glide?: number;
+  // A piano's legato pedal.
+  pedal?: boolean;
 };
 
 export const PLUCKS = ["Pick", "Finger"] as const;
@@ -399,6 +413,16 @@ export function stringParams(d: StringDefaults): ParamSpec[] {
             primary,
           ),
         ]),
+    ...(d.glide === undefined
+      ? []
+      : [
+          glideParam("resonator.portamento", "resonator", d.glide),
+          glideModeParam(
+            "resonator.glideMode",
+            "resonator",
+            STRING_GLIDE_MODES,
+          ),
+        ]),
     ...bodyParams(d.bodyMix),
     ...filterParams(d.cutoff, d.q),
     param("envelope.attack", "Attack", "envelope", 0.001, 0.2, 0.001, {
@@ -411,6 +435,14 @@ export function stringParams(d: StringDefaults): ParamSpec[] {
       scale: "log",
       primary: true,
     }),
+    ...(d.pedal
+      ? [
+          param("envelope.pedal", "Legato pedal", "envelope", 0, 1, 0, {
+            options: PEDAL_MODES,
+            primary: true,
+          }),
+        ]
+      : []),
     ...vibratoParams(),
     ...outputParams(d.send, d.drive),
   ];

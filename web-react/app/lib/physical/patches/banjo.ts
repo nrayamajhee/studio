@@ -60,5 +60,6 @@ export const banjo: StringPatch = {
     cutoff: 12000,
     send: 0.15,
     strum: 8,
+    glide: 0.05,
   }),
 };

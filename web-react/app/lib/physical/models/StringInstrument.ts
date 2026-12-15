@@ -9,6 +9,9 @@ import {
   RELEASED,
   STOLEN,
   Voice,
+  carryable,
+  chordSource,
+  legatoSource,
   pickVictim,
 } from "../engine/Voice";
 import type { StringPatch } from "../patches/types";
@@ -23,6 +26,14 @@ import { StringLoop } from "./StringLoop";
 const REFRET_SECONDS = 0.008;
 const STRUM_WINDOW = 0.015;
 const MAX_UNISON = 3;
+// The legato pedal: it comes up this long after the next note is struck, and
+// at the latest this long after a note is let go with none to follow.
+const PEDAL_LAG = 0.08;
+const PEDAL_HOLD = 1;
+// Glide mode: Off, Legato (a held note slides to the next) or Chords (a
+// chord's strings slide to the next chord's).
+const LEGATO = 1;
+const CHORDS = 2;
 
 class StringVoice extends Voice {
   readonly loops: StringLoop[] = [];
@@ -40,6 +51,10 @@ class StringVoice extends Voice {
   pendingNote = -1;
   pendingVelocity = 0;
   lastContactMs = 0;
+  // Samples until the legato pedal comes up under a note let go, and the
+  // damper's T60 then (−1 for an undamped key).
+  pedalIn = 0;
+  pedalT60 = -1;
   private readonly owner: StringInstrument;
 
   constructor(
@@ -70,6 +85,16 @@ class StringVoice extends Voice {
     this.deferred = false;
     this.countdown = 0;
     this.pendingNote = -1;
+    this.pedalIn = 0;
+  }
+
+  // The legato pedal comes up under the note: its damper falls.
+  liftPedal() {
+    this.deferred = false;
+    this.shape.noteOff();
+    if (this.pedalT60 < 0) return;
+    for (let s = 0; s < this.loopCount; s++)
+      this.loops[s].setDecay(this.pedalT60, 0.015);
   }
 
   render(left: Float32Array, right: Float32Array, start: number, end: number) {
@@ -79,6 +104,7 @@ class StringVoice extends Voice {
     const excitation = this.excitation;
     for (let i = start; i < end; i++) {
       if (this.countdown > 0 && --this.countdown === 0) this.owner.launch(this);
+      if (this.pedalIn > 0 && --this.pedalIn === 0) this.liftPedal();
       let e = 0;
       if (this.excitationPos < this.excitationLength) {
         e = excitation[this.excitationPos++];
@@ -112,6 +138,9 @@ export class StringInstrument extends Instrument {
   private release = 1;
   private strum = 0;
   private jawari = 0;
+  private glide = 1;
+  private glideMode = 0;
+  private legatoPedal = false;
   private readonly pluckOptions: PluckOptions = {
     period: 100,
     velocity: 0.8,
@@ -179,6 +208,14 @@ export class StringInstrument extends Instrument {
       ? p.get("exciter.pluck") >= 0.5
       : this.patch.exciter === "finger";
     this.jawari = p.has("resonator.jawari") ? p.get("resonator.jawari") : 0;
+    this.glide = p.has("resonator.portamento")
+      ? 1 - Math.exp(-3 / (p.get("resonator.portamento") * this.fs))
+      : 1;
+    this.glideMode = p.has("resonator.glideMode")
+      ? Math.round(p.get("resonator.glideMode"))
+      : 0;
+    this.legatoPedal =
+      p.has("envelope.pedal") && Math.round(p.get("envelope.pedal")) === 1;
   }
 
   activeVoices() {
@@ -214,6 +251,7 @@ export class StringInstrument extends Instrument {
     else this.strumIndex = 0;
     this.lastNoteOn = this.clock;
     const delay = Math.round((this.strumIndex * this.strum * this.fs) / 1000);
+    if (this.legatoPedal) this.changePedal();
 
     if (this.patch.allocation === "key") this.noteOnKey(n, velocity, delay);
     else this.noteOnString(n, velocity, delay);
@@ -230,9 +268,10 @@ export class StringInstrument extends Instrument {
       voice.state = RELEASED;
       return;
     }
-    if (this.sustainDown) {
+    if (this.sustainDown || this.legatoPedal) {
       voice.deferred = true;
-      voice.state = RELEASED;
+      voice.release(this.clock);
+      if (!this.sustainDown) this.holdPedal(voice);
       return;
     }
     this.damp(voice);
@@ -240,7 +279,11 @@ export class StringInstrument extends Instrument {
 
   override sustain(down: boolean) {
     this.sustainDown = down;
-    if (down) return;
+    if (down) {
+      // The pedal holds up what the legato pedal was about to let go.
+      for (let i = 0; i < this.voices.length; i++) this.voices[i].pedalIn = 0;
+      return;
+    }
     for (let i = 0; i < this.voices.length; i++) {
       const voice = this.voices[i];
       if (voice.deferred && voice.holds === 0) {
@@ -300,6 +343,17 @@ export class StringInstrument extends Instrument {
       this.restrike(this.voices[existing], velocity);
       return;
     }
+    const waiting = (voice: StringVoice) => voice.countdown === 0;
+    const source =
+      this.glideMode === LEGATO
+        ? legatoSource(this.voices, this.clock, this.fs, waiting)
+        : this.glideMode === CHORDS
+          ? chordSource(this.voices, n, this.clock, this.fs, waiting)
+          : -1;
+    if (source >= 0) {
+      this.slide(this.voices[source], n);
+      return;
+    }
     let sounding = 0;
     let idle = -1;
     for (let i = 0; i < this.voices.length; i++) {
@@ -339,6 +393,17 @@ export class StringInstrument extends Instrument {
         return;
       }
     }
+    // Legato, the string the held note is on slides to it, if it reaches.
+    if (this.glideMode === LEGATO) {
+      const source = legatoSource(this.voices, this.clock, this.fs, (voice) => {
+        const fret = n - open[this.voices.indexOf(voice)];
+        return voice.countdown === 0 && fret >= 0 && fret <= maxFret;
+      });
+      if (source >= 0) {
+        this.slide(this.voices[source], n);
+        return;
+      }
+    }
     let free = -1;
     let held = -1;
     for (let s = 0; s < open.length; s++) {
@@ -353,6 +418,15 @@ export class StringInstrument extends Instrument {
     if (s < 0) return;
     const voice = this.voices[s];
     if (voice.busy) {
+      // Chords, a string still ringing from the chord before slides to it.
+      if (
+        this.glideMode === CHORDS &&
+        voice.countdown === 0 &&
+        carryable(voice, this.clock, this.fs)
+      ) {
+        this.slide(voice, n);
+        return;
+      }
       // Re-fret: damp the string for 8 ms, then retune and pluck it.
       for (let i = 0; i < voice.loopCount; i++) {
         voice.loops[i].setDecay(0.02, 0.002);
@@ -416,20 +490,12 @@ export class StringInstrument extends Instrument {
     voice.loopCount = count;
     const spread = keyTable(patch.unisonDetune, note) * this.detune;
     for (let s = 0; s < count; s++) {
-      let cents = 0;
-      let decayScale = 1;
-      if (patch.polarization) {
-        cents = s === 0 ? 0 : patch.polarization.detuneCents;
-        decayScale = s === 0 ? 1 : patch.polarization.decay;
-        voice.split[s] =
-          s === 0 ? patch.polarization.split : 1 - patch.polarization.split;
-      } else {
-        // Unison strings sit at 0, +spread, −spread (or ±spread/2 for two).
-        if (count === 2) cents = (s === 0 ? 0.5 : -0.5) * spread;
-        else cents = s === 0 ? 0 : s === 1 ? spread : -spread;
-        decayScale = patch.unisonDecay[s] ?? 1;
-        voice.split[s] = 1 / count;
-      }
+      const [cents, decayScale] = this.tuning(s, count, spread);
+      voice.split[s] = patch.polarization
+        ? s === 0
+          ? patch.polarization.split
+          : 1 - patch.polarization.split
+        : 1 / count;
       if (patch.jawari)
         voice.loops[s].setJawari(
           patch.jawari.contact * this.jawari,
@@ -469,14 +535,81 @@ export class StringInstrument extends Instrument {
     voice.amp.noteOn();
     voice.shape.noteOn();
     voice.age = this.clock;
+    voice.struck = this.clock;
     voice.state = ACTIVE;
     voice.note = note;
     voice.quietSamples = 0;
   }
 
+  // A loop's detune (cents) and decay scale: a polarization's, or a unison
+  // string's at 0, +spread, −spread (or ±spread/2 for two).
+  private tuning(s: number, count: number, spread: number) {
+    const polarization = this.patch.polarization;
+    if (polarization)
+      return [
+        s === 0 ? 0 : polarization.detuneCents,
+        s === 0 ? 1 : polarization.decay,
+      ];
+    const cents =
+      count === 2
+        ? (s === 0 ? 0.5 : -0.5) * spread
+        : s === 0
+          ? 0
+          : s === 1
+            ? spread
+            : -spread;
+    return [cents, this.patch.unisonDecay[s] ?? 1];
+  }
+
+  // Slides the voice's ringing strings to `n`, as a slide or a finger moving
+  // along them does: no new pluck, the strings ringing on at the new note's
+  // decay, the voice now holding `n`.
+  private slide(voice: StringVoice, n: number) {
+    const index = this.voices.indexOf(voice);
+    if (this.patch.allocation === "key") {
+      if (this.byNote[voice.note] === index) this.byNote[voice.note] = -1;
+      this.byNote[n] = index;
+    }
+    voice.carry(n, this.clock);
+    voice.deferred = false;
+    voice.pedalIn = 0;
+    voice.quietSamples = 0;
+    const t60 = keyTable(this.patch.t60, n) * this.decay;
+    const spread = keyTable(this.patch.unisonDetune, n) * this.detune;
+    for (let s = 0; s < voice.loopCount; s++) {
+      const [cents, decayScale] = this.tuning(s, voice.loopCount, spread);
+      voice.loops[s].slideTo(midiToHz(n) * 2 ** (cents / 1200), this.glide);
+      voice.loops[s].setDecay(t60 * decayScale, 0.005);
+    }
+    voice.shape.noteOn();
+  }
+
+  // A note struck under the legato pedal: the notes it holds up are let go
+  // PEDAL_LAG later, as a pianist changes the pedal just after the new note.
+  private changePedal() {
+    const lag = Math.round(PEDAL_LAG * this.fs);
+    for (let i = 0; i < this.voices.length; i++) {
+      const voice = this.voices[i];
+      if (voice.pedalIn > lag) voice.pedalIn = lag;
+    }
+  }
+
+  // A note let go under the legato pedal rings on until the next is struck,
+  // or PEDAL_HOLD at most.
+  private holdPedal(voice: StringVoice) {
+    voice.pedalIn = Math.round(PEDAL_HOLD * this.fs);
+    const limit = this.patch.noDamperAbove;
+    voice.pedalT60 =
+      limit !== undefined && voice.note > limit
+        ? -1
+        : keyTable(this.patch.damperT60, voice.note) * this.release;
+  }
+
   private restrike(voice: StringVoice, velocity: number) {
     voice.holds++;
     voice.deferred = false;
+    voice.pedalIn = 0;
+    voice.struck = this.clock;
     voice.state = ACTIVE;
     voice.quietSamples = 0;
     const note = voice.note;
@@ -521,8 +654,9 @@ export class StringInstrument extends Instrument {
   }
 
   private damp(voice: StringVoice) {
-    voice.state = RELEASED;
+    voice.release(this.clock);
     voice.deferred = false;
+    voice.pedalIn = 0;
     voice.shape.noteOff();
     const limit = this.patch.noDamperAbove;
     if (limit !== undefined && voice.note > limit) return;
