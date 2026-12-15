@@ -52,5 +52,6 @@ export const ukulele: StringPatch = {
     cutoff: 9000,
     send: 0.2,
     strum: 12,
+    glide: 0.05,
   }),
 };

@@ -62,5 +62,6 @@ export const uprightBass: StringPatch = {
     bodyMix: 0.6,
     cutoff: 2500,
     send: 0.12,
+    glide: 0.08,
   }),
 };

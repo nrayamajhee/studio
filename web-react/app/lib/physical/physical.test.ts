@@ -105,6 +105,188 @@ describe("Engine", () => {
     expect(engine.instrument("piano")?.activeVoices()).toBe(1);
   });
 
+  it("carries a chord's voices to the next chord in Glide mode Chords", () => {
+    const on = (time: number) => (note: number) =>
+      ({
+        type: "noteOn",
+        instrument: "oscillator",
+        note,
+        velocity: 0.8,
+        time,
+      }) as const;
+    const off = (time: number) => (note: number) =>
+      ({ type: "noteOff", instrument: "oscillator", note, time }) as const;
+    // Let go and struck at the same moment, as a take plays them.
+    const events: EngineEvent[] = [
+      ...[60, 64, 67].map(on(0)),
+      ...[60, 64, 67].map(off(0.5)),
+      ...[62, 65, 69].map(on(0.5)),
+    ];
+    const voices = (mode: number) =>
+      renderEngine(events, {
+        sampleRate: 48000,
+        duration: 0.55,
+        overrides: { oscillator: { "exciter.glideMode": mode } },
+      })
+        .engine.instrument("oscillator")
+        ?.activeVoices();
+    expect(voices(0)).toBe(6);
+    expect(voices(1)).toBe(3);
+  });
+
+  it("slides a note let go into the next in Glide mode Chords", () => {
+    const events: EngineEvent[] = [
+      {
+        type: "noteOn",
+        instrument: "oscillator",
+        note: 60,
+        velocity: 0.8,
+        time: 0,
+      },
+      { type: "noteOff", instrument: "oscillator", note: 60, time: 0.5 },
+      {
+        type: "noteOn",
+        instrument: "oscillator",
+        note: 67,
+        velocity: 0.8,
+        time: 0.5,
+      },
+    ];
+    // Mid-glide, 30 ms into a 200 ms slide, the pitch is still well under G.
+    const cents = (mode: number) => {
+      const { left } = renderEngine(events, {
+        sampleRate: 48000,
+        duration: 0.6,
+        overrides: {
+          oscillator: { "exciter.glideMode": mode, "exciter.glide": 0.2 },
+        },
+      });
+      return measurePitch(
+        left.subarray(24000),
+        48000,
+        midiToHz(67),
+        0,
+        0.02,
+        0.04,
+      ).cents;
+    };
+    expect(Math.abs(cents(0))).toBeLessThan(5);
+    expect(cents(1)).toBeLessThan(-100);
+  });
+
+  it("slides a guitar string to the next note in Glide mode Chords", () => {
+    // D3 on the D string's 2nd fret, then E3 on its 4th, let go and struck
+    // at once: Off re-frets and plucks, Chords slides the ringing string.
+    const events: EngineEvent[] = [
+      {
+        type: "noteOn",
+        instrument: "guitar",
+        note: 52,
+        velocity: 0.8,
+        time: 0,
+      },
+      { type: "noteOff", instrument: "guitar", note: 52, time: 0.5 },
+      {
+        type: "noteOn",
+        instrument: "guitar",
+        note: 54,
+        velocity: 0.8,
+        time: 0.5,
+      },
+    ];
+    const cents = (mode: number) => {
+      const { left } = renderEngine(events, {
+        sampleRate: 48000,
+        duration: 0.6,
+        overrides: {
+          guitar: { "resonator.glideMode": mode, "resonator.portamento": 0.2 },
+        },
+      });
+      return measurePitch(
+        left.subarray(24000),
+        48000,
+        midiToHz(54),
+        0,
+        0.02,
+        0.05,
+      ).cents;
+    };
+    expect(Math.abs(cents(0))).toBeLessThan(10);
+    expect(cents(2)).toBeLessThan(-60);
+  });
+
+  it("slides a held sitar note to the next in Glide mode Legato", () => {
+    const events: EngineEvent[] = [
+      { type: "noteOn", instrument: "sitar", note: 62, velocity: 0.8, time: 0 },
+      {
+        type: "noteOn",
+        instrument: "sitar",
+        note: 64,
+        velocity: 0.8,
+        time: 0.5,
+      },
+    ];
+    const run = (mode: number) =>
+      renderEngine(events, {
+        sampleRate: 48000,
+        duration: 1.2,
+        overrides: {
+          sitar: { "resonator.glideMode": mode, "resonator.portamento": 0.05 },
+        },
+      });
+    // One string carries on to the new note, which ends up in tune.
+    const legato = run(1);
+    expect(legato.engine.instrument("sitar")?.activeVoices()).toBe(1);
+    expect(
+      Math.abs(
+        measurePitch(
+          legato.left.subarray(24000),
+          48000,
+          midiToHz(64),
+          0,
+          0.3,
+          0.6,
+        ).cents,
+      ),
+    ).toBeLessThan(10);
+    expect(run(0).engine.instrument("sitar")?.activeVoices()).toBe(2);
+  });
+
+  it("holds a piano note let go until the next under the legato pedal", () => {
+    // C4 let go at 0.5 s: damped at once without the pedal, ringing on with
+    // it, and damped once E5 is struck at 0.6 s.
+    const level = (pedal: number, next: boolean) => {
+      const events: EngineEvent[] = [
+        {
+          type: "noteOn",
+          instrument: "piano",
+          note: 60,
+          velocity: 0.8,
+          time: 0,
+        },
+        { type: "noteOff", instrument: "piano", note: 60, time: 0.5 },
+      ];
+      if (next)
+        events.push({
+          type: "noteOn",
+          instrument: "piano",
+          note: 76,
+          velocity: 0.8,
+          time: 0.6,
+        });
+      const { left } = renderEngine(events, {
+        sampleRate: 48000,
+        duration: 1.1,
+        overrides: { piano: { "envelope.pedal": pedal } },
+      });
+      const band = bandpass(left, 48000, midiToHz(60));
+      return windowRms(band, 48000, 0, 0.95, 1.05);
+    };
+    const ringing = level(1, false);
+    expect(ringing).toBeGreaterThan(10 * level(0, false));
+    expect(ringing).toBeGreaterThan(10 * level(1, true));
+  });
+
   it("spreads a guitar chord across strings", () => {
     const chord = [52, 56, 59, 64];
     const events: EngineEvent[] = chord.map((note) => ({

@@ -52,5 +52,6 @@ export const bass: StringPatch = {
     q: 0.8,
     send: 0.05,
     drive: 0.1,
+    glide: 0.06,
   }),
 };

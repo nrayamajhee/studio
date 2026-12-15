@@ -85,5 +85,6 @@ export const piano: StringPatch = {
     bodyMix: 0.35,
     cutoff: 16000,
     send: 0.25,
+    pedal: true,
   }),
 };

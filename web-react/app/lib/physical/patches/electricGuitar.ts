@@ -50,5 +50,6 @@ export const electricGuitar: StringPatch = {
     q: 1,
     send: 0.15,
     drive: 0.35,
+    glide: 0.05,
   }),
 };

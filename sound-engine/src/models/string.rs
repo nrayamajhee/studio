@@ -9,7 +9,10 @@ use crate::dsp::generators::Noise;
 use crate::dsp::math::{clamp, fold_note, js_round, key_table, midi_to_hz, pan_gains};
 use crate::engine::bus::Bus;
 use crate::engine::modules::ModuleSettings;
-use crate::engine::voice::{ACTIVE, IDLE, RELEASED, STOLEN, Voice, VoiceCore, pick_victim};
+use crate::engine::voice::{
+  ACTIVE, IDLE, RELEASED, STOLEN, Voice, VoiceCore, carryable, chord_source, legato_source,
+  pick_victim,
+};
 use crate::patches::StringPatch;
 
 /// How long (s) a guitar string is damped before it's re-fretted and plucked
@@ -20,6 +23,14 @@ const REFRET_SECONDS: f64 = 0.008;
 const STRUM_WINDOW: f64 = 0.015;
 /// The most unison strings a piano key has.
 const MAX_UNISON: usize = 3;
+/// The legato pedal comes up this long (s) after the next note is struck...
+const PEDAL_LAG: f64 = 0.08;
+/// ...and at the latest this long after a note is let go with none to follow.
+const PEDAL_HOLD: f64 = 1.;
+/// Glide mode Legato: a held note slides to the next.
+const LEGATO: i32 = 1;
+/// Glide mode Chords: a chord's strings slide to the next chord's.
+const CHORDS: i32 = 2;
 
 /// One string (a guitar's) or one key's strings (a piano's): its loops, the
 /// pulse that excites them, the pickup's comb, the damper's deferral under the
@@ -40,6 +51,10 @@ pub struct StringVoice {
   countdown: i64,
   pending_note: i32,
   pending_velocity: f64,
+  /// Samples until the legato pedal comes up under a note let go, and the
+  /// damper's T60 then (−1 for an undamped key).
+  pedal_in: i64,
+  pedal_t60: f64,
 }
 
 impl Voice for StringVoice {
@@ -61,6 +76,7 @@ impl Voice for StringVoice {
     self.deferred = false;
     self.countdown = 0;
     self.pending_note = -1;
+    self.pedal_in = 0;
   }
 }
 
@@ -92,6 +108,20 @@ impl StringVoice {
       countdown: 0,
       pending_note: -1,
       pending_velocity: 0.,
+      pedal_in: 0,
+      pedal_t60: -1.,
+    }
+  }
+
+  /// The legato pedal comes up under the note: its damper falls.
+  fn lift_pedal(&mut self) {
+    self.deferred = false;
+    self.core.chain.shape.note_off();
+    if self.pedal_t60 < 0. {
+      return;
+    }
+    for s in 0..self.loop_count {
+      self.loops[s].set_decay(self.pedal_t60, 0.015);
     }
   }
 
@@ -111,6 +141,12 @@ impl StringVoice {
         self.countdown -= 1;
         if self.countdown == 0 {
           return Some(i);
+        }
+      }
+      if self.pedal_in > 0 {
+        self.pedal_in -= 1;
+        if self.pedal_in == 0 {
+          self.lift_pedal();
         }
       }
       let mut e = 0.;
@@ -155,6 +191,9 @@ pub struct StringModel {
   strum: f64,
   jawari: f64,
   finger: bool,
+  glide: f64,
+  glide_mode: i32,
+  legato_pedal: bool,
 }
 
 impl StringModel {
@@ -220,6 +259,9 @@ impl StringModel {
       strum: 0.,
       jawari: 0.,
       finger: false,
+      glide: 1.,
+      glide_mode: 0,
+      legato_pedal: false,
     }
   }
 
@@ -249,6 +291,17 @@ impl StringModel {
       self.patch.exciter == "finger"
     };
     self.jawari = p.get_or("resonator.jawari", 0.);
+    self.glide = if p.has("resonator.portamento") {
+      1. - (-3. / (p.get("resonator.portamento") * bus.fs)).exp()
+    } else {
+      1.
+    };
+    self.glide_mode = if p.has("resonator.glideMode") {
+      js_round(p.get("resonator.glideMode")) as i32
+    } else {
+      0
+    };
+    self.legato_pedal = p.has("envelope.pedal") && js_round(p.get("envelope.pedal")) as i32 == 1;
   }
 
   /// How many voices are sounding.
@@ -268,6 +321,9 @@ impl StringModel {
     }
     self.last_note_on = bus.clock;
     let delay = js_round((self.strum_index * self.strum * bus.fs) / 1000.) as i64;
+    if self.legato_pedal {
+      self.change_pedal(bus);
+    }
     if self.patch.allocation == "key" {
       self.note_on_key(bus, n, velocity, delay);
     } else {
@@ -292,9 +348,12 @@ impl StringModel {
       voice.core.state = RELEASED;
       return;
     }
-    if self.sustain_down {
+    if self.sustain_down || self.legato_pedal {
       voice.deferred = true;
-      voice.core.state = RELEASED;
+      voice.core.release(bus.clock);
+      if !self.sustain_down {
+        self.hold_pedal(bus, index);
+      }
       return;
     }
     self.damp(bus, index);
@@ -305,6 +364,10 @@ impl StringModel {
   pub fn sustain(&mut self, bus: &Bus, down: bool) {
     self.sustain_down = down;
     if down {
+      // The pedal holds up what the legato pedal was about to let go.
+      for voice in &mut self.voices {
+        voice.pedal_in = 0;
+      }
       return;
     }
     for i in 0..self.voices.len() {
@@ -390,6 +453,19 @@ impl StringModel {
       self.restrike(bus, existing as usize, velocity);
       return;
     }
+    let source = match self.glide_mode {
+      LEGATO => legato_source(&self.voices, bus.clock, bus.fs, |_, voice| {
+        voice.countdown == 0
+      }),
+      CHORDS => chord_source(&self.voices, n, bus.clock, bus.fs, |voice| {
+        voice.countdown == 0
+      }),
+      _ => None,
+    };
+    if let Some(source) = source {
+      self.slide(bus, source, n);
+      return;
+    }
     let mut sounding = 0;
     let mut idle: Option<usize> = None;
     for (i, voice) in self.voices.iter().enumerate() {
@@ -444,6 +520,16 @@ impl StringModel {
         return;
       }
     }
+    // Legato, the string the held note is on slides to it, if it reaches.
+    if self.glide_mode == LEGATO
+      && let Some(source) = legato_source(&self.voices, bus.clock, bus.fs, |s, voice| {
+        let fret = n - open[s];
+        voice.countdown == 0 && fret >= 0 && fret <= max_fret
+      })
+    {
+      self.slide(bus, source, n);
+      return;
+    }
     let mut free: Option<usize> = None;
     let mut held: Option<usize> = None;
     for s in 0..open.len() {
@@ -464,6 +550,14 @@ impl StringModel {
       return;
     };
     if self.voices[s].core.busy() {
+      // Chords, a string still ringing from the chord before slides to it.
+      if self.glide_mode == CHORDS
+        && self.voices[s].countdown == 0
+        && carryable(&self.voices[s].core, bus.clock, bus.fs)
+      {
+        self.slide(bus, s, n);
+        return;
+      }
       // Re-fret: damp the string for 8 ms, then retune and pluck it.
       let voice = &mut self.voices[s];
       for i in 0..voice.loop_count {
@@ -529,34 +623,12 @@ impl StringModel {
     voice.loop_count = count;
     let spread = key_table(&patch.unison_detune, fnote) * self.detune;
     for s in 0..count {
-      let cents;
-      let decay_scale;
-      if let Some(polarization) = patch.polarization {
-        cents = if s == 0 {
-          0.
-        } else {
-          polarization.detune_cents
-        };
-        decay_scale = if s == 0 { 1. } else { polarization.decay };
-        voice.split[s] = if s == 0 {
-          polarization.split
-        } else {
-          1. - polarization.split
-        };
-      } else {
-        // Unison strings sit at 0, +spread, −spread (or ±spread/2 for two).
-        cents = if count == 2 {
-          (if s == 0 { 0.5 } else { -0.5 }) * spread
-        } else if s == 0 {
-          0.
-        } else if s == 1 {
-          spread
-        } else {
-          -spread
-        };
-        decay_scale = patch.unison_decay.get(s).copied().unwrap_or(1.);
-        voice.split[s] = 1. / count as f64;
-      }
+      let (cents, decay_scale) = tuning(patch, s, count, spread);
+      voice.split[s] = match patch.polarization {
+        Some(polarization) if s == 0 => polarization.split,
+        Some(polarization) => 1. - polarization.split,
+        None => 1. / count as f64,
+      };
       if let Some(jawari) = patch.jawari {
         voice.loops[s].set_jawari(jawari.contact * self.jawari, jawari.gap);
       }
@@ -595,9 +667,63 @@ impl StringModel {
     voice.amp.note_on();
     voice.core.chain.shape.note_on();
     voice.core.age = bus.clock;
+    voice.core.struck = bus.clock;
     voice.core.state = ACTIVE;
     voice.core.note = note;
     voice.core.quiet_samples = 0.;
+  }
+
+  /// Slides the voice's ringing strings to `n`, as a slide or a finger
+  /// moving along them does: no new pluck, the strings ringing on at the new
+  /// note's decay, the voice now holding `n`.
+  fn slide(&mut self, bus: &Bus, index: usize, n: i32) {
+    let patch = self.patch;
+    if patch.allocation == "key" {
+      let old = self.voices[index].core.note;
+      if old >= 0 && self.by_note[old as usize] == index as i32 {
+        self.by_note[old as usize] = -1;
+      }
+      self.by_note[n as usize] = index as i32;
+    }
+    let t60 = key_table(&patch.t60, n as f64) * self.decay;
+    let spread = key_table(&patch.unison_detune, n as f64) * self.detune;
+    let glide = self.glide;
+    let voice = &mut self.voices[index];
+    voice.core.carry(n, bus.clock, &bus.mods);
+    voice.deferred = false;
+    voice.pedal_in = 0;
+    voice.core.quiet_samples = 0.;
+    for s in 0..voice.loop_count {
+      let (cents, decay_scale) = tuning(patch, s, voice.loop_count, spread);
+      voice.loops[s].slide_to(midi_to_hz(n as f64) * 2f64.powf(cents / 1200.), glide);
+      voice.loops[s].set_decay(t60 * decay_scale, 0.005);
+    }
+    voice.core.chain.shape.note_on();
+  }
+
+  /// A note struck under the legato pedal: the notes it holds up are let go
+  /// `PEDAL_LAG` later, as a pianist changes the pedal just after the new
+  /// note.
+  fn change_pedal(&mut self, bus: &Bus) {
+    let lag = js_round(PEDAL_LAG * bus.fs) as i64;
+    for voice in &mut self.voices {
+      if voice.pedal_in > lag {
+        voice.pedal_in = lag;
+      }
+    }
+  }
+
+  /// A note let go under the legato pedal rings on until the next is struck,
+  /// or `PEDAL_HOLD` at most.
+  fn hold_pedal(&mut self, bus: &Bus, index: usize) {
+    let patch = self.patch;
+    let release = self.release;
+    let voice = &mut self.voices[index];
+    voice.pedal_in = js_round(PEDAL_HOLD * bus.fs) as i64;
+    voice.pedal_t60 = match patch.no_damper_above {
+      Some(limit) if voice.core.note > limit => -1.,
+      _ => key_table(&patch.damper_t60, voice.core.note as f64) * release,
+    };
   }
 
   /// Strikes the sounding voice again: its loops' decay restored, a new pulse,
@@ -607,6 +733,8 @@ impl StringModel {
     let voice = &mut self.voices[index];
     voice.core.holds += 1;
     voice.deferred = false;
+    voice.pedal_in = 0;
+    voice.core.struck = bus.clock;
     voice.core.state = ACTIVE;
     voice.core.quiet_samples = 0.;
     let note = voice.core.note;
@@ -668,10 +796,10 @@ impl StringModel {
   /// undamped top keys; the master ADSR releases either way.
   fn damp(&mut self, bus: &Bus, index: usize) {
     let patch = self.patch;
-    let _ = bus;
     let voice = &mut self.voices[index];
-    voice.core.state = RELEASED;
+    voice.core.release(bus.clock);
     voice.deferred = false;
+    voice.pedal_in = 0;
     voice.core.chain.shape.note_off();
     if let Some(limit) = patch.no_damper_above
       && voice.core.note > limit
@@ -700,4 +828,26 @@ impl StringModel {
       voice.core.holds > 0 && target == n
     })
   }
+}
+
+/// A loop's detune (cents) and decay scale: a polarization's, or a unison
+/// string's at 0, +spread, −spread (or ±spread/2 for two).
+fn tuning(patch: &StringPatch, s: usize, count: usize, spread: f64) -> (f64, f64) {
+  if let Some(polarization) = patch.polarization {
+    return if s == 0 {
+      (0., 1.)
+    } else {
+      (polarization.detune_cents, polarization.decay)
+    };
+  }
+  let cents = if count == 2 {
+    (if s == 0 { 0.5 } else { -0.5 }) * spread
+  } else if s == 0 {
+    0.
+  } else if s == 1 {
+    spread
+  } else {
+    -spread
+  };
+  (cents, patch.unison_decay.get(s).copied().unwrap_or(1.))
 }

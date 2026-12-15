@@ -10,6 +10,8 @@ export const STOLEN = 3;
 const SILENCE = 3.1623e-5; // −90 dBFS
 // Notes starting this close together are a chord, and don't glide.
 const CHORD_SECONDS = 0.03;
+// How long after it is let go a voice can still carry a chord glide.
+const CARRY_SECONDS = 0.25;
 
 // Shared lifecycle: idle → active → released → idle, plus stolen (a 5 ms
 // fade-out). Voices report each rendered segment's peak through endBlock()
@@ -21,6 +23,9 @@ export abstract class Voice {
   note = -1;
   holds = 0;
   age = 0;
+  // When a note was last struck on it, and when it was let go (frames).
+  struck = 0;
+  releasedAt = 0;
   quietSamples = 0;
   protected readonly fs: number;
   // The master ADSR, applied on top of the model's own envelopes.
@@ -66,9 +71,27 @@ export abstract class Voice {
     this.note = note;
     this.holds = 1;
     this.age = clock;
+    this.struck = clock;
     this.quietSamples = 0;
     this.chain.fade = 1;
     this.chain.fadeStep = 0;
+  }
+
+  // Let go at `clock`: rings out, and can still carry a chord glide.
+  release(clock: number) {
+    this.state = RELEASED;
+    this.releasedAt = clock;
+  }
+
+  // Carried on to a new note by a chord glide: it sounds `note` from here,
+  // as a voice just struck.
+  carry(note: number, clock: number) {
+    this.state = ACTIVE;
+    this.note = note;
+    this.holds = 1;
+    this.age = clock;
+    this.struck = clock;
+    this.retarget(note);
   }
 
   steal() {
@@ -144,4 +167,63 @@ export function legatoNote(
       latest = voice;
   }
   return latest && clock - latest.age >= CHORD_SECONDS * fs ? latest.note : -1;
+}
+
+// Whether a chord glide can carry the voice on: struck before this chord,
+// and still held or let go in the last CARRY_SECONDS.
+export function carryable(voice: Voice, clock: number, fs: number) {
+  if (clock - voice.struck < CHORD_SECONDS * fs) return false;
+  return (
+    voice.state === ACTIVE ||
+    (voice.state === RELEASED && clock - voice.releasedAt <= CARRY_SECONDS * fs)
+  );
+}
+
+// The latest voice still held, unless it started with this note as part of a
+// chord: the one a legato note carries on. −1 for none.
+export function legatoSource<V extends Voice>(
+  voices: readonly V[],
+  clock: number,
+  fs: number,
+  usable: (voice: V) => boolean = () => true,
+) {
+  let latest = -1;
+  for (let i = 0; i < voices.length; i++) {
+    const voice = voices[i];
+    if (voice.state !== ACTIVE || !usable(voice)) continue;
+    if (latest < 0 || voice.struck > voices[latest].struck) latest = i;
+  }
+  return latest >= 0 && clock - voices[latest].struck >= CHORD_SECONDS * fs
+    ? latest
+    : -1;
+}
+
+// The voice a chord glide carries on to `note`: the nearest in pitch of those
+// let go in the last CARRY_SECONDS, else of those still held, leaving out any
+// struck with this chord, and any `usable` turns down. −1 for none.
+export function chordSource<V extends Voice>(
+  voices: readonly V[],
+  note: number,
+  clock: number,
+  fs: number,
+  usable: (voice: V) => boolean = () => true,
+) {
+  let released = -1;
+  let held = -1;
+  const nearer = (i: number, best: number) => {
+    if (best < 0) return true;
+    const a = Math.abs(voices[i].note - note);
+    const b = Math.abs(voices[best].note - note);
+    return a < b || (a === b && voices[i].note < voices[best].note);
+  };
+  for (let i = 0; i < voices.length; i++) {
+    const voice = voices[i];
+    if (!carryable(voice, clock, fs) || !usable(voice)) continue;
+    if (voice.state === RELEASED) {
+      if (nearer(i, released)) released = i;
+    } else if (nearer(i, held)) {
+      held = i;
+    }
+  }
+  return released >= 0 ? released : held;
 }

@@ -68,5 +68,6 @@ export const sitar: StringPatch = {
     cutoff: 14000,
     send: 0.3,
     jawari: 0.7,
+    glide: 0.15,
   }),
 };
