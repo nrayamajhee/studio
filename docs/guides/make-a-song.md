@@ -4,17 +4,17 @@ order = 5
 
 # Make a song
 
-A song on the Device is a **tape**: a stack of **tracks** that play together, each one a take you kept. The Device comes with two, **Starter 1** and **Starter 2**, and this guide builds Starter 1 step by step. First come the Suspended chords in D, strummed on the oscillator's sine three times round. Then a New jack swing beat comes in on the third bar and plays a bar past the end of the chords. Last, the same strum plays once more over the middle round, on the oscillator with a saw wave added under the sine. After that, the guide shows what else the tracks can do. Starter 2 is a longer one to take apart: Homecoming in A strummed on the oscillator, with the beat, a bass guitar and a fingerstyle electric coming in under it.
+A song on the Device is a **tape**: a stack of **tracks** that play together, each one a take you kept. The Device comes with **Starter 1**, and this guide builds it step by step. First come the Suspended chords in D, strummed on the oscillator's sine three times round. Then a New jack swing beat comes in on the third bar and plays a bar past the end of the chords. Last, the same strum plays once more over the middle round, on the oscillator with a square wave added under the sine. After that, the guide shows what else the tracks can do.
 
 ## Start a new tape
 
 Your tapes live in **Tapes** (`T`), a tile each, every one with its own tracks, tempo and time signature.
 
-![Tapes: Starter 1, 3 tracks at 96 BPM in 4/4, beside Starter 2](../../web-react/public/docs/user-manual/tapes.webp)
+![Tapes: Starter 1, 3 tracks at 96 BPM in 4/4](../../web-react/public/docs/user-manual/tapes.webp)
 
 Press **Save** for a new tape at the tempo playing now. (The green knob or ← → opens another tape, Play plays it, and Delete removes the open one, after asking.)
 
-![Save started Tape 1, beside the two starters](../../web-react/public/docs/user-manual/new-tape.webp)
+![Save started Tape 1, beside Starter 1](../../web-react/public/docs/user-manual/new-tape.webp)
 
 Press **Tracks** (`Esc`) to see it: a new tape holds just the **Take**, the row for whatever you're working on.
 
@@ -78,11 +78,11 @@ Press **Play** to loop it. Stopped, the green knob moves the head and the keys s
 
 ![→ twice, then Shift + → ten times: the beat from bar 3 to a bar past the chords](../../web-react/public/docs/user-manual/drums-placed.webp)
 
-## The second oscillator: a saw under the sine
+## The second oscillator: a square under the sine
 
 **1. Load Suspended again.** Press **Tracks** for the main screen. `Shift V` opens the progressions on Suspended: press **Save**, then **D**, and the same strum is the take on the piano roll. The beat left the 808 kit on the keys, so press pad 1 (`1`) for the oscillator again.
 
-**2. Add a saw.** The oscillator has a second wave, off until you pick one. Press **Synth** (`Z`) for the oscillator's synth parameters, and **→** to open the **Exciter** page: its two waves, how loud the second is and where it sits against the first. Turn the green knob up to **Wave 2: Saw**: a saw comes in under the sine at half its level. Then turn the blue knob up to **Phase: 216°**, putting the saw 216° behind the sine. The two play together, the saw's buzz under the sine's round tone. Press Synth again to close it, then **Piano roll** (`V`) for the take.
+**2. Add a square.** The oscillator has a second wave, off until you pick one. Press **Synth** (`Z`) for the oscillator's synth parameters, and **→** to open the **Exciter** page: its two waves, how loud the second is and where it sits against the first. Turn the green knob up to **Wave 2: Square**, turn the red knob down to **Osc 2 level: 10%**, and turn the blue knob up to **Phase: 216°**, putting a quiet square 216° behind the sine. Press Synth again to close it, then **Piano roll** (`V`) for the take.
 
 ![The Exciter page: Wave 1 Sine, Wave 2 Saw, Osc 2 level 50%, Phase 216°](../../web-react/public/docs/user-manual/sine-and-saw.webp)
 

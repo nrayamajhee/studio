@@ -9,7 +9,7 @@ import {
 } from "./deviceEngine";
 import { DRUM_BEATS, beatPattern } from "./drumBeats";
 import { patternTake } from "./drumPattern";
-import { INITIAL_MODULES, type ModuleSettings } from "./modules";
+import { INITIAL_MODULES } from "./modules";
 import { METERS, type Take, type Timing } from "./noteRecorder";
 import { DEFAULT_PLAY_STYLE, type PlayStyleId } from "./playStyles";
 import { PROGRESSIONS, progressionTake } from "./progressions";
@@ -20,7 +20,7 @@ import { makeTrack, type TrackSource } from "./tracks";
 // guide builds, at 96 BPM: the Suspended progression (Isus4 I Isus2 I) with D
 // as home in a folk strum on the oscillator's plain sine, three times round;
 // the New jack swing beat from the third bar to a bar past the end; and over
-// the middle round, once, the same strum with a saw under the sine.
+// the middle round, once, the same strum with a square under the sine.
 const TIMING: Timing = { bpm: 96, meter: METERS[2], perBeat: 0 };
 // D above middle C, the key the guide has you press for the home note.
 const HOME = 62;
@@ -30,30 +30,12 @@ const ROUNDS = 3;
 // chords end.
 const DRUMS_IN = 2;
 const DRUMS_OUT = 1;
-// The second oscillator's Synth settings: a saw at half level under the sine,
-// 216° behind it.
-const SINE_AND_SAW = { "exciter.wave2": 4, "exciter.phase": 216 };
-
-// Starter 2, at 92 BPM: Homecoming (I IV I IV V IV Isus4 Isus2) with A as
-// home, folk-strummed three times round on the oscillator as a triangle over
-// a square; the beat from the third bar to the end; the bass guitar's up-down
-// arpeggio four times round from bar 9; and the fingerstyle electric's
-// Alberti twice from bar 17, through drive, chorus and a little delay. Every
-// track follows the tape's tempo.
-const TIMING_2: Timing = { bpm: 92, meter: METERS[2], perBeat: 0 };
-// A below middle C.
-const HOME_2 = 57;
-// Wave 1 a triangle, Wave 2 a square at 40%, 252° behind it.
-const TRIANGLE_AND_SQUARE = {
-  "exciter.wave": 1,
+// The second oscillator's Synth settings: a square at 10% level under the
+// sine, 216° behind it.
+const SINE_AND_SQUARE = {
   "exciter.wave2": 3,
-  "exciter.level2": 0.4,
-  "exciter.phase": 252,
-};
-// FX on, its knobs on drive 4, chorus 10, delay 1 and reverb 6 (of 10).
-const ELECTRIC_FX: ModuleSettings = {
-  on: { ...INITIAL_MODULES.on, fx: true },
-  steps: { ...INITIAL_MODULES.steps, fx: [4, 10, 1, 6] },
+  "exciter.level2": 0.1,
+  "exciter.phase": 216,
 };
 
 // A preset's sound as the Device plays it at first: its own values at the
@@ -79,7 +61,6 @@ const kept = (
   sound: DeviceSound,
   timing: Timing,
   source: TrackSource = "roll",
-  modules: ModuleSettings = INITIAL_MODULES,
 ) =>
   makeTrack(
     count,
@@ -87,7 +68,7 @@ const kept = (
     take,
     preset.id,
     sound,
-    modules,
+    INITIAL_MODULES,
     timing,
     source,
   );
@@ -154,86 +135,16 @@ function starterOne(): Tape {
       },
       {
         // Saved after the beat, with its swing.
-        ...kept(2, oscillator, strum, soundOf(oscillator, SINE_AND_SAW), {
+        ...kept(2, oscillator, strum, soundOf(oscillator, SINE_AND_SQUARE), {
           ...TIMING,
           swing: beat.swing,
         }),
-        id: "starter-sine-and-saw",
+        id: "starter-sine-and-square",
         start: roundBars * beats,
       },
     ],
   };
 }
 
-function starterTwo(): Tape {
-  const bar = (n: number) => (n - 1) * TIMING_2.meter.beats;
-  const beat = beatTrack(0, TIMING_2);
-  const timing = { ...TIMING_2, swing: beat.swing };
-  const oscillator = findPreset("oscillator");
-  const electric = findPreset("electricFinger");
-  const bass = findPreset("bass");
-
-  // Coloured as they were saved, the electric like the oscillator.
-  return {
-    id: "tape-starter-2",
-    name: "Starter 2",
-    bpm: TIMING_2.bpm,
-    meter: TIMING_2.meter,
-    swing: beat.swing,
-    tracks: [
-      {
-        ...beat.track,
-        id: "starter-2-drums",
-        followTape: true,
-        start: bar(3),
-        // To the bass's last bar, 40.
-        repeats: 38,
-      },
-      {
-        ...kept(
-          2,
-          oscillator,
-          played("homecoming", HOME_2, timing, "folkStrum"),
-          soundOf(oscillator, TRIANGLE_AND_SQUARE),
-          timing,
-        ),
-        id: "starter-2-oscillator",
-        followTape: true,
-        volume: 0.8,
-        repeats: 3,
-      },
-      {
-        ...kept(
-          2,
-          electric,
-          played("homecoming", HOME_2, timing, "alberti"),
-          soundOf(electric),
-          timing,
-          "roll",
-          ELECTRIC_FX,
-        ),
-        id: "starter-2-electric",
-        followTape: true,
-        start: bar(17),
-        volume: 0.7,
-        repeats: 2,
-      },
-      {
-        ...kept(
-          3,
-          bass,
-          played("homecoming", HOME_2, timing, "upDown"),
-          soundOf(bass),
-          timing,
-        ),
-        id: "starter-2-bass",
-        followTape: true,
-        start: bar(9),
-        repeats: 4,
-      },
-    ],
-  };
-}
-
-// The tapes a first visit holds, Starter 1 open.
-export const starterTapes = (): Tape[] => [starterOne(), starterTwo()];
+// The tape a first visit holds, Starter 1 open.
+export const starterTapes = (): Tape[] => [starterOne()];

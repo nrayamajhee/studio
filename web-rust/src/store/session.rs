@@ -373,7 +373,7 @@ mod tests {
     storage::clear();
     let store = SessionStore::load();
     store.session.with_untracked(|session| {
-      assert_eq!(session.tapes.len(), 2);
+      assert_eq!(session.tapes.len(), 1);
       assert_eq!(session.tape, "tape-starter-1");
       assert_eq!(session.tracks().len(), 3);
     });
@@ -393,9 +393,8 @@ mod tests {
       tape.id
     );
     let open = store.delete_tape(&tape.id).unwrap();
-    assert_eq!(open.id, "tape-starter-2");
-    store.delete_tape("tape-starter-1");
-    let open = store.delete_tape("tape-starter-2").unwrap();
+    assert_eq!(open.id, "tape-starter-1");
+    let open = store.delete_tape("tape-starter-1").unwrap();
     assert_eq!(open.name, "Tape 1");
     assert_eq!(
       store.session.with_untracked(|session| session.tapes.len()),

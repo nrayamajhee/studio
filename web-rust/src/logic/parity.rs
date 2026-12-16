@@ -313,7 +313,7 @@ fn midi_bytes_alike() {
 #[test]
 fn the_check_bites() {
   let fixtures = fixtures();
-  assert_eq!(fixtures["starterTapes"].as_array().map(Vec::len), Some(2));
+  assert_eq!(fixtures["starterTapes"].as_array().map(Vec::len), Some(1));
   assert!(
     fixtures["progressions"]
       .as_array()
